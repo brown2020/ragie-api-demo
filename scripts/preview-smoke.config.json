@@ -1,0 +1,21 @@
+{
+  "checks": [
+    {
+      "method": "POST",
+      "path": "/api/search/status",
+      "body": {
+        "idToken": "{{ID_TOKEN}}",
+        "documentId": "preview-smoke-missing"
+      },
+      "signedOutBody": {
+        "idToken": "{{ID_TOKEN}}",
+        "documentId": "preview-smoke-missing"
+      },
+      "signedOut": [
+        400,
+        401,
+        403
+      ]
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+name: Preview smoke
+
+# Pre-main gate: signs in with the shared E2E test login and calls real
+# signed-in server routes on this commit's Vercel preview. Never skips.
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: preview-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  deployments: read
+  statuses: write
+
+jobs:
+  preview-smoke:
+    name: Preview smoke (signed in)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Wait for the Vercel preview of this commit
+        id: preview
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          url=""
+          for _ in $(seq 1 60); do
+            deps=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${{ github.repository }}/deployments?sha=$SHA&per_page=20")
+            for id in $(printf '%s' "$deps" | jq -r 'if type=="array" then .[] | select((.environment // "") | test("^Preview"; "i")) | .id else empty end'); do
+              st=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/${{ github.repository }}/deployments/$id/statuses?per_page=1")
+              state=$(printf '%s' "$st" | jq -r '.[0].state // empty')
+              if [ "$state" = "success" ]; then
+                url=$(printf '%s' "$st" | jq -r '.[0].environment_url // .[0].target_url // empty')
+                [ -n "$url" ] && break
+              fi
+              if [ "$state" = "failure" ] || [ "$state" = "error" ]; then
+                echo "Vercel preview deployment for $SHA failed" >&2; exit 1
+              fi
+            done
+            [ -n "$url" ] && break
+            sleep 15
+          done
+          [ -n "$url" ] || { echo "Timed out waiting for a Vercel preview of $SHA" >&2; exit 1; }
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Preview: $url"
+      - name: Signed-in smoke test against the preview
+        id: smoke
+        env:
+          PREVIEW_URL: ${{ steps.preview.outputs.url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          E2E_EMAIL: ${{ secrets.E2E_EMAIL }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          E2E_SITE_PASSWORD: ${{ secrets.E2E_SITE_PASSWORD }}
+          E2E_INVITE_CODE: ${{ secrets.E2E_INVITE_CODE }}
+          E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
+          E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
+        run: node scripts/preview-smoke.mjs
+      - name: Record the gate result on this commit
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESULT: ${{ steps.smoke.outputs.result || 'failure' }}
+          COUNT: ${{ steps.smoke.outputs.signed_in || '0' }}
+        run: |
+          state=failure
+          if [ "$RESULT" = "success" ] && [ "${COUNT:-0}" -gt 0 ]; then state=success; fi
+          jq -n --arg s "$state" --arg d "$COUNT signed-in checks passed" \
+            --arg u "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            '{state:$s, context:"preview-smoke/signed-in", description:$d, target_url:$u}' |
+          curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/statuses/${{ github.sha }}" --data @- > /dev/null
