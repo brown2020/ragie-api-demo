@@ -18,6 +18,14 @@ export async function readJson(request: Request): Promise<Record<string, unknown
   }
 }
 
+export function readIdToken(body: Record<string, unknown>): string | ActionResult<never> {
+  const idToken = body.idToken;
+  if (typeof idToken !== "string" || !idToken.trim()) {
+    return actionFailure(401, "UNAUTHORIZED", "User authentication required.");
+  }
+  return idToken;
+}
+
 export function isFailure<T>(value: ActionResult<T> | Record<string, unknown>): value is ActionResult<never> {
   return "ok" in value && value.ok === false;
 }

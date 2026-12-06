@@ -20,7 +20,7 @@ describe("index route", () => {
     const response = await POST(
       new Request("http://localhost/api/search/index", {
         method: "POST",
-        body: JSON.stringify({ fileName: "notes.txt" }),
+        body: JSON.stringify({ fileName: "notes.txt", idToken: "token" }),
         headers: { "content-type": "application/json" },
       })
     );
@@ -48,6 +48,20 @@ describe("index route", () => {
     const body = await response.json();
     expect(body.ok).toBe(false);
     expect(body.error.status).toBe(401);
+    expect(body.error.code).toBe("UNAUTHORIZED");
+  });
+
+  it("returns 401 when the id token is missing", async () => {
+    const response = await POST(
+      new Request("http://localhost/api/search/index", {
+        method: "POST",
+        body: JSON.stringify({ fileRef: "users/uid/documents/notes.txt", fileName: "notes.txt", documentId: "doc-1" }),
+        headers: { "content-type": "application/json" },
+      })
+    );
+    expect(response.status).toBe(401);
+    const body = await response.json();
+    expect(body.ok).toBe(false);
     expect(body.error.code).toBe("UNAUTHORIZED");
   });
 });
