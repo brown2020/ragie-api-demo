@@ -3,19 +3,48 @@
     {
       "method": "POST",
       "path": "/api/search/status",
+      "note": "token accepted, QA user has no such document",
+      "body": { "idToken": "{{ID_TOKEN}}", "documentId": "preview-smoke-missing" },
+      "expect": [404],
+      "contains": "\"DOCUMENT_DELETED\"",
+      "signedOutBody": { "documentId": "preview-smoke-missing" },
+      "signedOut": [401],
+      "signedOutContains": "\"UNAUTHORIZED\"",
+      "forged": { "expect": [401], "contains": "\"UNAUTHORIZED\"" }
+    },
+    {
+      "method": "POST",
+      "path": "/api/search/index",
+      "note": "token accepted, another user's storage path refused before any credit or OpenAI call",
       "body": {
         "idToken": "{{ID_TOKEN}}",
-        "documentId": "preview-smoke-missing"
+        "fileRef": "users/preview-smoke-other-user/documents/smoke.pdf",
+        "fileName": "smoke.pdf",
+        "documentId": "preview-smoke"
       },
+      "expect": [400],
+      "contains": "\"INVALID_STORAGE_PATH\"",
       "signedOutBody": {
-        "idToken": "{{ID_TOKEN}}",
-        "documentId": "preview-smoke-missing"
+        "fileRef": "users/preview-smoke-other-user/documents/smoke.pdf",
+        "fileName": "smoke.pdf",
+        "documentId": "preview-smoke"
       },
-      "signedOut": [
-        400,
-        401,
-        403
-      ]
+      "signedOut": [401],
+      "signedOutContains": "\"UNAUTHORIZED\"",
+      "forged": { "expect": [401], "contains": "\"UNAUTHORIZED\"" }
+    },
+    {
+      "method": "POST",
+      "path": "/api/search/ask",
+      "note": "token accepted, empty question refused before any credit or OpenAI call",
+      "body": { "idToken": "{{ID_TOKEN}}", "query": "   " },
+      "expect": [400],
+      "contains": "\"INVALID_QUERY\"",
+      "signedOutBody": { "query": "   " },
+      "signedOut": [401],
+      "signedOutContains": "\"UNAUTHORIZED\"",
+      "forged": { "expect": [401], "contains": "\"UNAUTHORIZED\"" }
     }
-  ]
+  ],
+  "ui": "./preview-smoke-ui.mjs"
 }

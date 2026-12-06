@@ -6,7 +6,8 @@
 // signed-in checks all fail the run. Secrets are never printed.
 //
 // Usage: PREVIEW_URL=https://... node scripts/preview-smoke.mjs
-// Config: scripts/preview-smoke.config.json (routes to exercise).
+// Config: scripts/preview-smoke.config.json (routes to exercise, plus an
+// optional `ui` module that drives the real sign-in UI with Playwright).
 import { readFileSync, appendFileSync } from "node:fs";
 import { createHmac } from "node:crypto";
 
@@ -20,13 +21,14 @@ let failed = false;
 function fail(msg) { failed = true; console.error(`FAIL ${msg}`); }
 function finish() {
   const signedIn = results.filter((r) => r.kind === "signed-in" && r.ok).length;
+  const total = results.filter((r) => r.kind !== "setup" && r.ok).length;
   const lines = results.map((r) => `${r.ok ? "PASS" : "FAIL"} ${r.kind} ${r.name}: ${r.detail}`);
   if (signedIn === 0) fail("no signed-in checks passed");
-  const summary = [`## Preview smoke (signed in)`, `Target: ${base || "(none)"}`, `Signed-in checks passed: ${signedIn}`, "", ...lines.map((l) => `- ${l}`)].join("\n");
+  const summary = [`## Preview smoke (signed in)`, `Target: ${base || "(none)"}`, `Signed-in checks passed: ${signedIn}`, `All checks passed (signed-in + signed-out/forged): ${total}`, "", ...lines.map((l) => `- ${l}`)].join("\n");
   console.log(summary);
   console.log(`SIGNED_IN_CHECKS_PASSED=${signedIn}`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `signed_in=${signedIn}\nresult=${failed ? "failure" : "success"}\n`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `signed_in=${signedIn}\ntotal=${total}\nresult=${failed ? "failure" : "success"}\n`);
   process.exit(failed ? 1 : 0);
 }
 
@@ -129,14 +131,32 @@ try {
     if (ok && c.contains && !text.includes(c.contains)) ok = false;
     results.push({ kind, name: c.note ? `${name} (${c.note})` : name, ok, detail: `HTTP ${res.status}${process.env.PREVIEW_SMOKE_DEBUG ? " " + text.slice(0, 140).replace(/\s+/g, " ") : ""}` });
     if (!ok) fail(`${name} ${kind} returned ${res.status}`);
+    // Signed out: no token anywhere (signedOutBody, or the body with ID_TOKEN blanked).
     if (c.signedOut !== false) {
-      const out = await call(fill(c.path, vars), { method: c.method, body: fill(c.signedOutBody ?? c.body, c.signedOutBody ? { ...vars, ID_TOKEN: FORGED } : vars), cookies: gateJar, headers: fill(c.headers, vars) });
+      const out = await call(fill(c.path, vars), { method: c.method, body: fill(c.signedOutBody ?? c.body, { ...vars, ID_TOKEN: "" }), cookies: gateJar, headers: fill(c.headers, vars) });
       const sexp = c.signedOut || [401, 403];
       let oko = sexp.includes(out.status);
       if (oko && c.signedOutContains && !(await out.text()).includes(c.signedOutContains)) oko = false;
       results.push({ kind: "signed-out", name, ok: oko, detail: `HTTP ${out.status}` });
       if (!oko) fail(`${name} signed out returned ${out.status}, expected ${sexp.join("/")}`);
     }
+    // Forged: the signed-in request with a well-formed but unsigned ID token.
+    if (c.forged) {
+      const bad = await call(fill(c.path, vars), { method: c.method, body: fill(c.body, { ...vars, ID_TOKEN: FORGED }), token: useToken ? FORGED : undefined, cookies: gateJar, headers: fill(c.headers, vars) });
+      const fexp = c.forged.expect || [401];
+      let fok = fexp.includes(bad.status);
+      if (fok && c.forged.contains && !(await bad.text()).includes(c.forged.contains)) fok = false;
+      results.push({ kind: "signed-out", name: `${name} (forged ID token)`, ok: fok, detail: `HTTP ${bad.status}` });
+      if (!fok) fail(`${name} with a forged token returned ${bad.status}, expected ${fexp.join("/")}`);
+    }
+  }
+
+  if (cfg.ui) {
+    const { runUiChecks } = await import(new URL(cfg.ui, import.meta.url));
+    await runUiChecks({
+      base, bypass, uid: sj.localId, email: process.env.E2E_EMAIL, password: process.env.E2E_PASSWORD,
+      record: (kind, name, ok, detail) => { results.push({ kind, name, ok, detail }); if (!ok) fail(`${name}: ${detail}`); },
+    });
   }
 } catch (e) {
   fail(`error: ${e?.message || e}`);

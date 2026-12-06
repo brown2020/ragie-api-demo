@@ -1,7 +1,8 @@
 name: Preview smoke
 
-# Pre-main gate: signs in with the shared E2E test login and calls real
-# signed-in server routes on this commit's Vercel preview. Never skips.
+# Pre-main gate: signs in with the shared E2E test login, calls real
+# signed-in server routes on this commit's Vercel preview, then signs in
+# through the real UI with Playwright. Never skips.
 
 on:
   push:
@@ -27,6 +28,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+          cache: npm
+      - name: Install dependencies and Chromium
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
       - name: Wait for the Vercel preview of this commit
         id: preview
         env:
@@ -74,10 +80,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RESULT: ${{ steps.smoke.outputs.result || 'failure' }}
           COUNT: ${{ steps.smoke.outputs.signed_in || '0' }}
+          TOTAL: ${{ steps.smoke.outputs.total || '0' }}
         run: |
           state=failure
           if [ "$RESULT" = "success" ] && [ "${COUNT:-0}" -gt 0 ]; then state=success; fi
-          jq -n --arg s "$state" --arg d "$COUNT signed-in checks passed" \
+          jq -n --arg s "$state" --arg d "$COUNT signed-in checks passed ($TOTAL checks total)" \
             --arg u "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
             '{state:$s, context:"preview-smoke/signed-in", description:$d, target_url:$u}' |
           curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
