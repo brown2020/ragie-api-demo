@@ -1,6 +1,7 @@
 "use client";
 
 import PaymentCheckoutPage from "@/components/PaymentCheckoutPage";
+import RequireAuth from "@/components/RequireAuth";
 import { PURCHASE_AMOUNT_CENTS, PURCHASE_AMOUNT_DOLLARS } from "@/lib/billing";
 
 import { Elements } from "@stripe/react-stripe-js";
@@ -10,7 +11,7 @@ const stripePromise = process.env.NEXT_PUBLIC_STRIPE_KEY
   ? loadStripe(process.env.NEXT_PUBLIC_STRIPE_KEY)
   : null;
 
-export default function PaymentAttempt() {
+function PaymentAttemptContent() {
   const amount = PURCHASE_AMOUNT_DOLLARS;
 
   if (!stripePromise) {
@@ -32,5 +33,13 @@ export default function PaymentAttempt() {
     >
       <PaymentCheckoutPage amount={amount} />
     </Elements>
+  );
+}
+
+export default function PaymentAttempt() {
+  return (
+    <RequireAuth>
+      <PaymentAttemptContent />
+    </RequireAuth>
   );
 }
